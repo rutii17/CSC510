@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
+MODEL_NAME = "Qwen/Qwen2.5-1.-5B-Instruct" 
 
 SCHEMA = """{
   "title": string or null,
