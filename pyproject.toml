@@ -17,9 +17,11 @@ dependencies = [
     "accelerate>=1.16.0",
     "bitsandbytes>=0.51.0",
     "torch>=2.15.0",
-    "ipywidgets>=8.1.9", 
-    "jupyterlab>=4.7.0", 
-
+    "ipywidgets>=8.1.9",
+    "jupyterlab>=4.7.0",
+    "fastapi>=0.141.1",
+    "uvicorn>=0.54.0",
+    "youtube-transcript-api>=1.2.6",
 ]
 
 [project.scripts]

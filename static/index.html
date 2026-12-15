@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recipe extractor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Recipe extractor</h1>
+    <div id="user-bar" hidden>
+      <span>Signed in as <strong id="username"></strong></span>
+      <button id="logout" class="link" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Shown when signed out -->
+    <section id="auth-view" class="card" hidden>
+      <div class="tabs" role="tablist">
+        <button id="tab-login" role="tab" aria-selected="true" type="button">Sign in</button>
+        <button id="tab-signup" role="tab" aria-selected="false" type="button">Create account</button>
+      </div>
+      <form id="auth-form" novalidate>
+        <label for="auth-username">Username</label>
+        <input id="auth-username" autocomplete="username" required>
+        <label for="auth-password">Password</label>
+        <input id="auth-password" type="password" autocomplete="current-password" required>
+        <div id="confirm-row" hidden>
+          <label for="auth-confirm">Confirm password</label>
+          <input id="auth-confirm" type="password" autocomplete="new-password">
+        </div>
+        <p id="auth-hint" class="hint" hidden>At least 8 characters. Username: letters, numbers and underscores.</p>
+        <p id="auth-error" class="error" role="alert" hidden></p>
+        <button id="auth-submit" class="primary" type="submit">Sign in</button>
+      </form>
+    </section>
+
+    <!-- Shown when signed in -->
+    <section id="tool-view" hidden>
+      <form id="extract-form" class="card">
+        <label for="source">YouTube link or transcript</label>
+        <textarea id="source" rows="6" placeholder="https://www.youtube.com/watch?v=...  or paste the transcript here"></textarea>
+        <button id="extract-submit" class="primary" type="submit">Extract recipe</button>
+        <p id="extract-error" class="error" role="alert" hidden></p>
+      </form>
+
+      <div id="result" class="card" hidden>
+        <div class="result-head">
+          <h2>Recipe</h2>
+          <button id="copy" class="link" type="button">Copy</button>
+        </div>
+        <pre id="recipe-text"></pre>
+        <details>
+          <summary>Structured JSON</summary>
+          <pre id="recipe-json"></pre>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
