@@ -133,3 +133,36 @@ summary { cursor: pointer; color: var(--muted); }
 details pre { margin-top: 8px; font: 0.85rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
 
 [hidden] { display: none !important; }
+
+/* Admin badge, lists and tables */
+.badge {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.actions { display: flex; gap: 16px; }
+.ok { color: #1a7f37; font-size: 0.9rem; margin: 12px 0 0; }
+@media (prefers-color-scheme: dark) { .ok { color: #6fdc8c; } }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.danger { color: var(--error); }
+
+#saved-list { list-style: none; margin: 12px 0 0; padding: 0; }
+#saved-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+#saved-list li > .link:first-child { text-align: left; font-weight: 600; flex: 1 1 200px; }
+#saved-list li > .danger { margin-left: auto; }
+
+#admin-view h2 { margin-bottom: 4px; }
+table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 0.9rem; }
+th, td { text-align: left; padding: 6px 8px; border-top: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 500; }

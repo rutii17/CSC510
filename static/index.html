@@ -11,6 +11,7 @@
     <h1>Recipe extractor</h1>
     <div id="user-bar" hidden>
       <span>Signed in as <strong id="username"></strong></span>
+      <span id="admin-badge" class="badge" hidden>admin</span>
       <button id="logout" class="link" type="button">Sign out</button>
     </div>
   </header>
@@ -20,7 +21,8 @@
     <section id="auth-view" class="card" hidden>
       <div class="tabs" role="tablist">
         <button id="tab-login" role="tab" aria-selected="true" type="button">Sign in</button>
-        <button id="tab-signup" role="tab" aria-selected="false" type="button">Create account</button>
+        <button id="tab-signup" role="tab" aria-selected="false" type="button" hidden>Create account</button>
+        <button id="tab-admin" role="tab" aria-selected="false" type="button">Admin sign in</button>
       </div>
       <form id="auth-form" novalidate>
         <label for="auth-username">Username</label>
@@ -32,6 +34,8 @@
           <input id="auth-confirm" type="password" autocomplete="new-password">
         </div>
         <p id="auth-hint" class="hint" hidden>At least 8 characters. Username: letters, numbers and underscores.</p>
+        <p id="closed-note" class="hint" hidden>Accounts are created by an administrator.</p>
+        <p id="admin-note" class="hint" hidden>For administrators, who create and manage accounts.</p>
         <p id="auth-error" class="error" role="alert" hidden></p>
         <button id="auth-submit" class="primary" type="submit">Sign in</button>
       </form>
@@ -39,6 +43,25 @@
 
     <!-- Shown when signed in -->
     <section id="tool-view" hidden>
+
+      <!-- Administrators only -->
+      <section id="admin-view" class="card" hidden>
+        <h2>Accounts</h2>
+        <form id="admin-form" novalidate>
+          <label for="admin-username">New regular account: username</label>
+          <input id="admin-username" autocomplete="off">
+          <label for="admin-password">Password (8+ characters)</label>
+          <input id="admin-password" type="password" autocomplete="new-password">
+          <button id="admin-submit" class="primary" type="submit">Create regular account</button>
+          <p id="admin-ok" class="ok" role="status" hidden></p>
+          <p id="admin-error" class="error" role="alert" hidden></p>
+        </form>
+        <table id="user-table">
+          <thead><tr><th>Username</th><th>Role</th><th>Saved recipes</th></tr></thead>
+          <tbody id="user-rows"></tbody>
+        </table>
+      </section>
+
       <form id="extract-form" class="card">
         <label for="source">YouTube link or transcript</label>
         <textarea id="source" rows="6" placeholder="https://www.youtube.com/watch?v=...  or paste the transcript here"></textarea>
@@ -49,14 +72,24 @@
       <div id="result" class="card" hidden>
         <div class="result-head">
           <h2>Recipe</h2>
-          <button id="copy" class="link" type="button">Copy</button>
+          <div class="actions">
+            <button id="save" class="link" type="button" hidden>Save recipe</button>
+            <button id="copy" class="link" type="button">Copy</button>
+          </div>
         </div>
         <pre id="recipe-text"></pre>
+        <p id="save-error" class="error" role="alert" hidden></p>
         <details>
           <summary>Structured JSON</summary>
           <pre id="recipe-json"></pre>
         </details>
       </div>
+
+      <section id="saved" class="card">
+        <h2>Saved recipes</h2>
+        <p id="saved-empty" class="hint">Nothing saved yet. Extract a recipe, then choose Save recipe.</p>
+        <ul id="saved-list"></ul>
+      </section>
     </section>
   </main>
 
