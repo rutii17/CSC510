@@ -1,8 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
-let mode = "login";      // "login" (user), "signup" or "admin"
-let signupOpen = false;  // the server decides whether people may create their own accounts
-let unsaved = null;      // the recipe on screen that has not been saved yet: {source, text, json}
+let mode = "login";  // "login" (regular user) or "admin"
+let unsaved = null;  // the recipe on screen that has not been saved yet: {source, text, json}
 
 async function api(path, options = {}) {
   const method = options.method || (options.body ? "POST" : "GET");
@@ -45,34 +44,24 @@ function showSignedOut() {
   unsaved = null;
   for (const id of ["result", "admin-view", "user-bar", "tool-view"]) $(id).hidden = true;
   for (const id of ["saved-list", "user-rows"]) $(id).replaceChildren();
+  for (const id of ["admin-ok", "admin-error", "extract-error"]) $(id).hidden = true;
   $("source").value = "";
   $("auth-view").hidden = false;
-  applyConfig();
-}
-
-function applyConfig() {
-  $("tab-signup").hidden = !signupOpen;
-  if (!signupOpen && mode === "signup") mode = "login";
   setMode(mode);
 }
 
 function setMode(next) {
   mode = next;
-  const signup = mode === "signup";
-  $("tab-login").setAttribute("aria-selected", String(mode === "login"));
-  $("tab-signup").setAttribute("aria-selected", String(signup));
-  $("tab-admin").setAttribute("aria-selected", String(mode === "admin"));
-  $("confirm-row").hidden = !signup;
-  $("auth-hint").hidden = !signup;
-  $("admin-note").hidden = mode !== "admin";
-  $("closed-note").hidden = signupOpen || mode !== "login";
-  $("auth-submit").textContent = signup ? "Create account" : mode === "admin" ? "Sign in as administrator" : "Sign in";
-  $("auth-password").autocomplete = signup ? "new-password" : "current-password";
+  const admin = mode === "admin";
+  $("tab-login").setAttribute("aria-selected", String(!admin));
+  $("tab-admin").setAttribute("aria-selected", String(admin));
+  $("user-note").hidden = admin;
+  $("admin-note").hidden = !admin;
+  $("auth-submit").textContent = admin ? "Sign in as administrator" : "Sign in";
   $("auth-error").hidden = true;
 }
 
 $("tab-login").addEventListener("click", () => setMode("login"));
-$("tab-signup").addEventListener("click", () => setMode("signup"));
 $("tab-admin").addEventListener("click", () => setMode("admin"));
 
 $("auth-form").addEventListener("submit", async (event) => {
@@ -81,14 +70,9 @@ $("auth-form").addEventListener("submit", async (event) => {
   const username = $("auth-username").value.trim();
   const password = $("auth-password").value;
   if (!username || !password) return showError("auth-error", "Enter a username and password.");
-  if (mode === "signup" && password !== $("auth-confirm").value) {
-    return showError("auth-error", "The passwords don't match.");
-  }
   $("auth-submit").disabled = true;
   try {
-    const body = mode === "signup" ? { username, password }
-      : { username, password, role: mode === "admin" ? "admin" : "user" };
-    const user = await api(mode === "signup" ? "/api/signup" : "/api/login", { body });
+    const user = await api("/api/login", { body: { username, password, role: mode === "admin" ? "admin" : "user" } });
     $("auth-form").reset();
     showSignedIn(user);
   } catch (error) {
@@ -103,7 +87,7 @@ $("logout").addEventListener("click", async () => {
   showSignedOut();
 });
 
-// ---------- Administrator: create regular accounts ----------
+// ---------- Administrator: create and delete regular accounts ----------
 
 async function loadUsers() {
   try {
@@ -117,11 +101,37 @@ async function loadUsers() {
         td.textContent = value;
         tr.append(td);
       }
+      const action = document.createElement("td");
+      if (!user.is_admin) {  // the administrator account can't be deleted
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "link danger";
+        del.textContent = "Delete";
+        del.setAttribute("aria-label", `Delete account ${user.username}`);
+        del.addEventListener("click", () => deleteUser(user));
+        action.append(del);
+      }
+      tr.append(action);
       rows.append(tr);
     }
   } catch (error) {
     if (error.status === 401) showSignedOut();
   }
+}
+
+async function deleteUser(user) {
+  if (!confirm(`Delete the account "${user.username}"? Their ${user.saved} saved recipe(s) will be deleted too.`)) return;
+  $("admin-ok").hidden = true;
+  $("admin-error").hidden = true;
+  try {
+    await api(`/api/admin/users/${encodeURIComponent(user.username)}`, { method: "DELETE" });
+    $("admin-ok").textContent = `Deleted account "${user.username}".`;
+    $("admin-ok").hidden = false;
+  } catch (error) {
+    if (error.status === 401) return showSignedOut();
+    showError("admin-error", error.message);
+  }
+  loadUsers();
 }
 
 $("admin-form").addEventListener("submit", async (event) => {
@@ -263,11 +273,4 @@ $("copy").addEventListener("click", async () => {
 
 // ---------- Page load ----------
 
-(async () => {
-  try { signupOpen = (await api("/api/config")).signup; } catch (e) { /* keep sign-up closed */ }
-  try {
-    showSignedIn(await api("/api/me"));
-  } catch (e) {
-    showSignedOut();
-  }
-})();
+api("/api/me").then(showSignedIn).catch(showSignedOut);

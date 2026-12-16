@@ -1,17 +1,22 @@
-"""Recipe extractor website: user accounts, an administrator, and saved recipes.
+"""Recipe extractor website: administrator + regular users, password sign-in, saved recipes.
 
-Start the site:
-    uv run uvicorn server:app          and open http://127.0.0.1:8000
+ONE-TIME SETUP (run once, from a shell on the machine or container that hosts the app):
+    uv run python server.py setup
+It prompts for the administrator's username and password and stores the account,
+with the admin role and a hashed password, in the database. If an administrator
+already exists it says so and exits without changing anything.
 
-On the very first start it creates an administrator account named "admin" with a
-random password and prints it in this terminal ONCE. Two ways to sign in:
-  * Admin sign in tab: the administrator, who can create regular accounts.
-  * Sign in / Create account tabs: regular users, who can make their own account,
-    then extract and save recipes.
+START THE SITE:
+    uv run uvicorn server:app          then open http://127.0.0.1:8000
 
-Command line (run these from this folder):
-    uv run python server.py create-admin NAME      add another administrator
-    uv run python server.py reset-password NAME    set a new password for any account
+HOW ACCOUNTS WORK
+  * There is no self-registration and no email. Only the administrator can create
+    or delete regular accounts (in the Accounts panel after signing in on the
+    "Admin sign in" tab). Regular users sign in on the "Sign in" tab.
+  * The server checks the admin role on every account-management request.
+
+LOST THE ADMIN PASSWORD (or any user's):
+    uv run python server.py reset-password USERNAME
 
 Files: server.py (this file), recipe_extractor.py, and a static/ folder
 (index.html, style.css, app.js) that you can edit freely.
@@ -20,11 +25,7 @@ Optional environment variables:
   MODEL_NAME       default Qwen/Qwen2.5-7B-Instruct (try Qwen/Qwen2.5-1.5B-Instruct without a GPU)
   LORA_DIR         fine-tuned adapter folder, used if it exists (default qwen-recipe-lora)
   DB_PATH          database file (default users.db)
-  ALLOW_SIGNUP=0   stop people creating their own accounts (default: allowed)
   COOKIE_SECURE=1  set this when the site is served over HTTPS
-  ADMIN_USERNAME   name for the automatic first administrator (default admin)
-  ADMIN_PASSWORD   password for the automatic first administrator, and for the command
-                   line tools, instead of a random or typed one
 """
 import hashlib
 import hmac
@@ -36,7 +37,7 @@ import sqlite3
 import sys
 import threading
 import time
-from contextlib import asynccontextmanager, closing
+from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
@@ -51,7 +52,6 @@ BASE = Path(__file__).parent
 MODEL_NAME = os.environ.get("MODEL_NAME", "Qwen/Qwen2.5-7B-Instruct")
 LORA_DIR = os.environ.get("LORA_DIR", "qwen-recipe-lora")
 DB_PATH = os.environ.get("DB_PATH", "users.db")
-ALLOW_SIGNUP = os.environ.get("ALLOW_SIGNUP", "1") != "0"
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE") == "1"
 SESSION_SECONDS = 7 * 24 * 3600
 MAX_SAVED_PER_USER = 200
@@ -59,13 +59,7 @@ USERNAME = re.compile(r"^[A-Za-z0-9_]{3,30}$")
 YOUTUBE_ID = re.compile(
     r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
 
-@asynccontextmanager
-async def lifespan(app):
-    ensure_admin()  # runs when the server starts, not when the module is imported
-    yield
-
-
-app = FastAPI(lifespan=lifespan)
+app = FastAPI()
 
 
 # ---------- Database and passwords ----------
@@ -80,7 +74,7 @@ def init_db():
             id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL,
             salt BLOB NOT NULL, password_hash BLOB NOT NULL,
             is_admin INTEGER NOT NULL DEFAULT 0)""")
-        # Databases made by the earlier version have no is_admin column.
+        # Databases made by earlier versions have no is_admin column.
         if "is_admin" not in [row[1] for row in conn.execute("PRAGMA table_info(users)")]:
             conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
         conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
@@ -89,6 +83,10 @@ def init_db():
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, created REAL NOT NULL,
             title TEXT NOT NULL, source TEXT NOT NULL, text TEXT NOT NULL, data TEXT NOT NULL)""")
         conn.execute("CREATE INDEX IF NOT EXISTS results_by_user ON results (user_id)")
+        try:  # the database itself refuses a second administrator
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_admin ON users (is_admin) WHERE is_admin = 1")
+        except sqlite3.IntegrityError:
+            pass  # an older database already holds several admins; leave it alone
 
 
 init_db()
@@ -100,6 +98,13 @@ def hash_password(password, salt):
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def admin_username():
+    """The administrator's username, or None if setup has not been run."""
+    with db() as conn:
+        row = conn.execute("SELECT username FROM users WHERE is_admin = 1 LIMIT 1").fetchone()
+    return row[0] if row else None
 
 
 def create_user(username, password, is_admin=False):
@@ -116,6 +121,8 @@ def create_user(username, password, is_admin=False):
                 (username, salt, hash_password(password, salt), int(is_admin)))
             return cursor.lastrowid
     except sqlite3.IntegrityError:
+        if is_admin and admin_username():
+            raise HTTPException(409, "An administrator already exists.")
         raise HTTPException(409, "That username is already taken.")
 
 
@@ -144,6 +151,7 @@ def current_user(request: Request):
 
 
 def require_admin(user=Depends(current_user)):
+    """Server-side role check used by every account-management route."""
     if not user["is_admin"]:
         raise HTTPException(403, "Administrators only.")
     return user
@@ -162,7 +170,7 @@ def check_rate_limit(request):
     return ip
 
 
-# ---------- Account routes ----------
+# ---------- Sign in and out ----------
 
 class Credentials(BaseModel):
     username: str = Field(max_length=100)
@@ -170,22 +178,8 @@ class Credentials(BaseModel):
 
 
 class LoginRequest(Credentials):
-    # The web page always says which sign-in tab was used; API clients may leave it out.
+    # The web page says which sign-in tab was used; API clients may leave it out.
     role: Literal["user", "admin"] | None = None
-
-
-@app.get("/api/config")
-def config():
-    return {"signup": ALLOW_SIGNUP}
-
-
-@app.post("/api/signup")
-def signup(body: Credentials, response: Response):
-    if not ALLOW_SIGNUP:
-        raise HTTPException(403, "Sign-up is closed. Ask an administrator for an account.")
-    user_id = create_user(body.username, body.password)
-    start_session(response, user_id)
-    return {"username": body.username, "is_admin": False}
 
 
 @app.post("/api/login")
@@ -224,7 +218,7 @@ def me(user=Depends(current_user)):
     return {"username": user["username"], "is_admin": user["is_admin"]}
 
 
-# ---------- Administrator routes ----------
+# ---------- Administrator routes: create and delete regular accounts ----------
 
 @app.post("/api/admin/users")
 def admin_create_user(body: Credentials, admin=Depends(require_admin)):
@@ -241,6 +235,21 @@ def admin_list_users(admin=Depends(require_admin)):
             "LEFT JOIN results ON results.user_id = users.id "
             "GROUP BY users.id ORDER BY users.id").fetchall()
     return [{"username": u, "is_admin": bool(a), "saved": n} for u, a, n in rows]
+
+
+@app.delete("/api/admin/users/{username}")
+def admin_delete_user(username: str, admin=Depends(require_admin)):
+    """Delete a regular account together with its sessions and saved recipes."""
+    with db() as conn, conn:
+        row = conn.execute("SELECT id, is_admin FROM users WHERE username = ?", (username,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such account.")
+        if row[1]:
+            raise HTTPException(400, "The administrator account can't be deleted.")
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (row[0],))
+        conn.execute("DELETE FROM results WHERE user_id = ?", (row[0],))
+        conn.execute("DELETE FROM users WHERE id = ?", (row[0],))
+    return {"ok": True}
 
 
 # ---------- Recipe extraction ----------
@@ -388,29 +397,7 @@ def index():
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 
-# ---------- First-run administrator and command line tools ----------
-
-def ensure_admin():
-    """If there is no administrator yet, create one and print its password once."""
-    with db() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE is_admin = 1").fetchone():
-            return
-    username = os.environ.get("ADMIN_USERNAME", "admin")
-    chosen = os.environ.get("ADMIN_PASSWORD")
-    password = chosen or secrets.token_urlsafe(9)
-    try:
-        create_user(username, password, is_admin=True)
-    except HTTPException as error:
-        print(f"\nNo administrator exists, and one could not be created: {error.detail}\n"
-              f"Make one with: uv run python server.py create-admin SOMENAME\n")
-        return
-    shown = "(the ADMIN_PASSWORD you set)" if chosen else password
-    print("\n" + "=" * 60 +
-          f"\n  First start: administrator account created\n"
-          f"    username: {username}\n    password: {shown}\n"
-          f"  Use the 'Admin sign in' tab. This password is shown only once.\n"
-          f"  Lost it? uv run python server.py reset-password {username}\n" + "=" * 60 + "\n")
-
+# ---------- Command line: one-time setup, and password reset ----------
 
 def set_password(username, password):
     if len(password) < 8:
@@ -425,37 +412,54 @@ def set_password(username, password):
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (row[0],))  # sign out everywhere
 
 
-def ask_password():
+def prompt_new_password(label):
     import getpass
-    password = os.environ.get("ADMIN_PASSWORD")
-    if password:
-        return password
-    password = getpass.getpass("Password (8+ characters): ")
+    password = getpass.getpass(f"{label} password (8+ characters): ")
     if getpass.getpass("Repeat password: ") != password:
-        print("The passwords don't match.")
+        print("The passwords don't match. Nothing was saved.")
         return None
     return password
 
 
-def cli(argv):
-    if len(argv) != 3 or argv[1] not in ("create-admin", "reset-password"):
-        print("Usage: python server.py create-admin NAME | reset-password NAME")
-        return 2
-    command, username = argv[1], argv[2]
-    password = ask_password()
+def setup():
+    """One-time setup: create the administrator. Does nothing if one already exists."""
+    init_db()
+    existing = admin_username()
+    if existing:
+        print(f"An administrator already exists ('{existing}'). Setup is a one-time step, "
+              "so nothing was changed.\nForgot the password? Run: python server.py reset-password "
+              f"{existing}")
+        return 0
+    username = input("Admin username: ").strip()
+    password = prompt_new_password("Admin")
     if password is None:
         return 1
     try:
-        if command == "create-admin":
-            create_user(username, password, is_admin=True)
-            print(f"Administrator '{username}' created. Sign in with the Admin sign in tab.")
-        else:
-            set_password(username, password)
-            print(f"Password changed for '{username}'. They have been signed out everywhere.")
+        create_user(username, password, is_admin=True)
     except HTTPException as error:
         print(error.detail)
         return 1
+    print(f"Administrator '{username}' created. Start the site with: uv run uvicorn server:app")
     return 0
+
+
+def cli(argv):
+    if len(argv) == 2 and argv[1] == "setup":
+        return setup()
+    if len(argv) == 3 and argv[1] == "reset-password":
+        password = prompt_new_password("New")
+        if password is None:
+            return 1
+        try:
+            set_password(argv[2], password)
+        except HTTPException as error:
+            print(error.detail)
+            return 1
+        print(f"Password changed for '{argv[2]}'. They have been signed out everywhere.")
+        return 0
+    print("Usage:\n  python server.py setup                    (one time: create the administrator)\n"
+          "  python server.py reset-password USERNAME")
+    return 2
 
 
 if __name__ == "__main__":

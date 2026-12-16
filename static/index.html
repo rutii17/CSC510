@@ -17,11 +17,10 @@
   </header>
 
   <main>
-    <!-- Shown when signed out -->
+    <!-- Shown when signed out: two sign-in methods, no self-registration -->
     <section id="auth-view" class="card" hidden>
       <div class="tabs" role="tablist">
         <button id="tab-login" role="tab" aria-selected="true" type="button">Sign in</button>
-        <button id="tab-signup" role="tab" aria-selected="false" type="button" hidden>Create account</button>
         <button id="tab-admin" role="tab" aria-selected="false" type="button">Admin sign in</button>
       </div>
       <form id="auth-form" novalidate>
@@ -29,13 +28,8 @@
         <input id="auth-username" autocomplete="username" required>
         <label for="auth-password">Password</label>
         <input id="auth-password" type="password" autocomplete="current-password" required>
-        <div id="confirm-row" hidden>
-          <label for="auth-confirm">Confirm password</label>
-          <input id="auth-confirm" type="password" autocomplete="new-password">
-        </div>
-        <p id="auth-hint" class="hint" hidden>At least 8 characters. Username: letters, numbers and underscores.</p>
-        <p id="closed-note" class="hint" hidden>Accounts are created by an administrator.</p>
-        <p id="admin-note" class="hint" hidden>For administrators, who create and manage accounts.</p>
+        <p id="user-note" class="hint">No account yet? Ask your administrator to create one for you.</p>
+        <p id="admin-note" class="hint" hidden>For the administrator, who creates and deletes regular accounts.</p>
         <p id="auth-error" class="error" role="alert" hidden></p>
         <button id="auth-submit" class="primary" type="submit">Sign in</button>
       </form>
@@ -44,7 +38,7 @@
     <!-- Shown when signed in -->
     <section id="tool-view" hidden>
 
-      <!-- Administrators only -->
+      <!-- Administrator only (the server checks the role too) -->
       <section id="admin-view" class="card" hidden>
         <h2>Accounts</h2>
         <form id="admin-form" novalidate>
@@ -57,7 +51,7 @@
           <p id="admin-error" class="error" role="alert" hidden></p>
         </form>
         <table id="user-table">
-          <thead><tr><th>Username</th><th>Role</th><th>Saved recipes</th></tr></thead>
+          <thead><tr><th>Username</th><th>Role</th><th>Saved recipes</th><th></th></tr></thead>
           <tbody id="user-rows"></tbody>
         </table>
       </section>

@@ -1,3 +1,4 @@
+"""Sign-in, sessions, extraction and links (accounts are made by the admin; see test_admin.py)."""
 import json
 import sqlite3
 import types
@@ -24,43 +25,41 @@ def client(tmp_path, monkeypatch):
     server.init_db()
     server.failures.clear()
     monkeypatch.setattr(server, "_generate", lambda system, user: json.dumps(RECIPE))
-    monkeypatch.setattr(server, "ALLOW_SIGNUP", True)
     return TestClient(server.app)
 
 
 @pytest.fixture
 def signed_in(client):
-    assert client.post("/api/signup", json=GOOD).status_code == 200
+    server.create_user(**GOOD)
+    assert client.post("/api/login", json=GOOD).status_code == 200
     return client
 
 
-# ---------- accounts ----------
+# ---------- there is no self-registration and no email ----------
 
-def test_signup_signs_you_in(client):
-    response = client.post("/api/signup", json=GOOD)
-    assert response.status_code == 200
+@pytest.mark.parametrize("path", ["/api/signup", "/api/register", "/api/config"])
+def test_no_self_registration_endpoints_exist(client, path):
+    assert client.post(path, json=GOOD).status_code in (404, 405)
+    assert client.get(path).status_code in (404, 405)
+
+
+def test_page_has_no_signup_or_email_field():
+    html = (server.BASE / "static" / "index.html").read_text().lower()
+    assert "create account" not in html and "type=\"email\"" not in html and "email" not in html
+
+
+# ---------- password sign-in and sessions ----------
+
+def test_login_starts_a_session(client):
+    server.create_user(**GOOD)
+    assert client.get("/api/me").status_code == 401
+    assert client.post("/api/login", json=GOOD).status_code == 200
     assert client.get("/api/me").json() == {"username": "maria", "is_admin": False}
 
 
-@pytest.mark.parametrize("username", ["ab", "has space", "bad!name", "x" * 31, ""])
-def test_signup_rejects_bad_usernames(client, username):
-    assert client.post("/api/signup", json={"username": username, "password": "password123"}).status_code == 400
-
-
-def test_signup_rejects_short_password(client):
-    assert client.post("/api/signup", json={"username": "maria", "password": "short"}).status_code == 400
-
-
-def test_duplicate_username_is_rejected_ignoring_case(signed_in):
-    other = TestClient(server.app)
-    response = other.post("/api/signup", json={"username": "MARIA", "password": "password123"})
-    assert response.status_code == 409
-
-
-def test_login_works_with_any_capitalization(signed_in):
-    other = TestClient(server.app)
-    assert other.post("/api/login", json={"username": "Maria", "password": "password123"}).status_code == 200
-    assert other.get("/api/me").status_code == 200
+def test_login_works_with_any_capitalization_of_the_username(client):
+    server.create_user(**GOOD)
+    assert client.post("/api/login", json={**GOOD, "username": "MARIA"}).status_code == 200
 
 
 def test_wrong_password_and_unknown_user_look_the_same(signed_in):
@@ -76,8 +75,7 @@ def test_logout_ends_the_session_on_the_server(signed_in):
     token = signed_in.cookies.get("session")
     assert signed_in.post("/api/logout").status_code == 200
     assert signed_in.get("/api/me").status_code == 401
-    # Even someone who kept the old cookie value is locked out.
-    stolen = TestClient(server.app, cookies={"session": token})
+    stolen = TestClient(server.app, cookies={"session": token})  # someone who kept the old cookie
     assert stolen.get("/api/me").status_code == 401
 
 
@@ -87,24 +85,19 @@ def test_expired_session_is_rejected(signed_in):
     assert signed_in.get("/api/me").status_code == 401
 
 
-def test_password_is_not_stored_in_plain_text(signed_in):
+def test_password_is_hashed_with_a_salt(client):
+    server.create_user("alice", "password123")
+    server.create_user("bobby", "password123")
     with sqlite3.connect(server.DB_PATH) as conn:
-        salt, stored = conn.execute("SELECT salt, password_hash FROM users").fetchone()
-    assert b"password123" not in stored
-    assert stored == server.hash_password("password123", salt)
-
-
-def test_same_password_gets_different_hashes_for_different_users(client):
-    client.post("/api/signup", json={"username": "alice", "password": "password123"})
-    client.post("/api/signup", json={"username": "bobby", "password": "password123"})
-    with sqlite3.connect(server.DB_PATH) as conn:
-        hashes = [row[0] for row in conn.execute("SELECT password_hash FROM users")]
-    assert hashes[0] != hashes[1]
+        rows = conn.execute("SELECT salt, password_hash FROM users ORDER BY id").fetchall()
+    assert all(b"password123" not in stored for _, stored in rows)
+    assert rows[0][1] != rows[1][1]                       # same password, different hashes
+    assert rows[0][1] == server.hash_password("password123", rows[0][0])
 
 
 def test_session_cookie_is_httponly(client):
-    response = client.post("/api/signup", json=GOOD)
-    assert "httponly" in response.headers["set-cookie"].lower()
+    server.create_user(**GOOD)
+    assert "httponly" in client.post("/api/login", json=GOOD).headers["set-cookie"].lower()
 
 
 def test_repeated_failed_logins_are_blocked(signed_in):
@@ -112,8 +105,7 @@ def test_repeated_failed_logins_are_blocked(signed_in):
     codes = [other.post("/api/login", json={"username": "maria", "password": "wrong-pass1"}).status_code
              for _ in range(12)]
     assert codes[:10] == [401] * 10 and codes[10:] == [429, 429]
-    # and even the right password is refused while blocked
-    assert other.post("/api/login", json=GOOD).status_code == 429
+    assert other.post("/api/login", json=GOOD).status_code == 429   # even the right password
 
 
 # ---------- extraction ----------
