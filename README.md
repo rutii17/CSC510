@@ -15,3 +15,5 @@ The cloud would provide the computing resources and memory needed to run the lan
 ## AI Use
 I used claude to create the Model and Frontend. 
 I used gemini to generate training and testing data
+
+![alt text](image.png)
