@@ -23,6 +23,10 @@ Files: server.py (this file), recipe_extractor.py, and a static/ folder
 
 Optional environment variables:
   MODEL_NAME       default Qwen/Qwen2.5-7B-Instruct (try Qwen/Qwen2.5-1.5B-Instruct without a GPU)
+  VLLM_URL         vLLM server, e.g. http://10.0.0.12:8000/v1. When set, no model is loaded
+                   here; MODEL_NAME must match the name vLLM serves
+  VLLM_API_KEY     the key vLLM was started with
+  MAX_TOKENS       longest reply to ask vLLM for (default 2048)
   LORA_DIR         fine-tuned adapter folder, used if it exists (default qwen-recipe-lora)
   DB_PATH          database file (default users.db)
   COOKIE_SECURE=1  set this when the site is served over HTTPS
@@ -37,6 +41,8 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
@@ -51,6 +57,10 @@ from recipe_extractor import extract
 BASE = Path(__file__).parent
 MODEL_NAME = os.environ.get("MODEL_NAME", "Qwen/Qwen2.5-7B-Instruct")
 LORA_DIR = os.environ.get("LORA_DIR", "qwen-recipe-lora")
+VLLM_URL = os.environ.get("VLLM_URL", "").rstrip("/")
+VLLM_API_KEY = os.environ.get("VLLM_API_KEY", "")
+MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "2048"))
+VLLM_TIMEOUT = 900  # seconds; CPU inference is slow
 DB_PATH = os.environ.get("DB_PATH", "users.db")
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE") == "1"
 SESSION_SECONDS = 7 * 24 * 3600
@@ -288,11 +298,54 @@ def format_recipe(recipe):
 
 
 _generate = None
-model_lock = threading.Lock()  # one extraction at a time; the model runs on one GPU
+model_lock = threading.Lock()  # one extraction at a time; there is one model
+
+TEXT_OR_NULL = {"type": ["string", "null"]}
+
+
+def _object(**properties):
+    return {"type": "object", "properties": properties,
+            "required": list(properties), "additionalProperties": False}
+
+
+# Same shape as SCHEMA in recipe_extractor.py. vLLM only lets the model write JSON that fits it.
+RECIPE_SCHEMA = _object(
+    title=TEXT_OR_NULL, servings=TEXT_OR_NULL, total_time=TEXT_OR_NULL,
+    ingredients={"type": "array", "items": _object(
+        name={"type": "string"}, quantity=TEXT_OR_NULL, unit=TEXT_OR_NULL)},
+    steps={"type": "array", "items": _object(
+        instruction={"type": "string"}, time=TEXT_OR_NULL)})
+
+
+def vllm_generate(system, user):
+    """Ask the vLLM server (OpenAI-compatible API) for a reply."""
+    body = {
+        "model": MODEL_NAME, "temperature": 0, "max_tokens": MAX_TOKENS,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "recipe", "schema": RECIPE_SCHEMA}},
+    }
+    request = urllib.request.Request(
+        f"{VLLM_URL}/chat/completions", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {VLLM_API_KEY}"})
+    try:
+        with urllib.request.urlopen(request, timeout=VLLM_TIMEOUT) as response:
+            choice = json.load(response)["choices"][0]
+    except urllib.error.HTTPError as error:
+        print(f"vLLM returned {error.code}: {error.read().decode(errors='replace')[:500]}", file=sys.stderr)
+        raise HTTPException(502, f"The model server rejected the request (HTTP {error.code}).")
+    except OSError as error:  # refused, unreachable or timed out
+        print(f"vLLM unreachable at {VLLM_URL}: {error}", file=sys.stderr)
+        raise HTTPException(503, "The model server is not reachable. Try again in a few minutes.")
+    if choice["finish_reason"] == "length":  # cut off; asking again would be cut off too
+        raise HTTPException(502, "The recipe was too long for the model. Try a shorter transcript.")
+    return choice["message"]["content"]
 
 
 def get_generate():
     global _generate
+    if _generate is None and VLLM_URL:
+        _generate = vllm_generate
     if _generate is None:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
