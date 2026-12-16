@@ -12,3 +12,6 @@ My workflow depends on cloud RAM and computing capabilities. On my local machine
 
 The cloud would provide the computing resources and memory needed to run the language model and process transcripts efficiently. Without these resources, running larger models locally would be more difficult and potentially slower, depending on my machine's hardware.
 
+## AI Use
+I used claude to create the Model and Frontend. 
+I used gemini to generate training and testing data
